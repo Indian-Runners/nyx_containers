@@ -39,7 +39,8 @@ class FakeContainer:
         return {
             "memory_stats": {"usage": 12000000},
             "cpu_stats": {"cpu_usage": {"total_usage": 220},
-                          "system_cpu_usage": 2000},
+                          "system_cpu_usage": 2000,
+                          "online_cpus": 4},
             "precpu_stats": {"cpu_usage": {"total_usage": 100},
                              "system_cpu_usage": 1000},
         }
@@ -123,7 +124,9 @@ class LoadDataTests(unittest.TestCase):
         self.assertEqual(document["node"], "node1")
         self.assertEqual(document["image"], "snuids/nyx_rest:v3.22.27")
         self.assertEqual(document["memory_used_mb"], 12)
-        self.assertEqual(document["cpu_percent"], 12.0)
+        # 120/1000 du systeme, sur 4 coeurs : la convention de `docker stats`, pas la part
+        # du CPU total de la machine (qui donnerait 12.0).
+        self.assertEqual(document["cpu_percent"], 48.0)
         self.assertEqual(document["result_icon"], "regular/check-circle>#0F9D58")
 
     def test_a_stopped_container_is_still_published_with_a_red_icon(self):
@@ -133,6 +136,18 @@ class LoadDataTests(unittest.TestCase):
         self.assertEqual(document["status"], "exited")
         self.assertNotIn("memory_used", document)
         self.assertEqual(document["result_icon"], "exclamation-circle>#DB4437")
+
+    def test_without_online_cpus_the_host_core_count_is_used(self):
+        """Un daemon ancien ne renvoie pas `online_cpus` : le facteur reste le nombre de coeurs."""
+        container = FakeContainer("sans-cpus")
+        stats = container.stats()
+        del stats["cpu_stats"]["online_cpus"]
+        container.stats = lambda stream=False, s=stats: s
+
+        self.publish([container])
+
+        document = self.es.bulk_documents()[0]
+        self.assertEqual(document["cpu_percent"], round(0.12 * (monitor.os.cpu_count() or 1) * 100.0, 2))
 
     def test_the_document_id_is_the_container_name_without_spaces(self):
         self.publish([FakeContainer("my container")])
