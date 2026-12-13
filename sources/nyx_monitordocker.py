@@ -27,6 +27,7 @@ VERSION HISTORY
 
 * 11 May 2020 1.0.5 **AMA** First version
 * 09 Mar 2025 1.0.6 **AMA** Fix code
+* 13 Dec 2026 1.1.1 **AMA** cpu_percent follows `docker stats`: the ratio is scaled by online_cpus
 """
 
 import json
@@ -42,7 +43,7 @@ from logging.handlers import TimedRotatingFileHandler
 from logstash_async.handler import AsynchronousLogstashHandler
 from opensearchpy import OpenSearch as ES, RequestsHttpConnection as RC
 
-VERSION="1.1.0"
+VERSION="1.1.1"
 MODULE="MonitorDocker-"+os.environ["NODE_NAME"]
 QUEUE=["/topic/DOCKER_COMMAND"]
 
@@ -117,7 +118,14 @@ def load_data():
 
                             if (systemDelta >0):
 
-                                RESULT_CPU_USAGE = float(cpuDelta) / float(systemDelta) * 100.0
+                                # Meme convention que `docker stats` : le ratio est multiplie par
+                                # le nombre de coeurs disponibles, donc 100 % = un coeur sature et
+                                # un conteneur qui prend toute la machine affiche nproc x 100 %.
+                                # Sans ce facteur, la meme charge se lisait 8 fois plus bas et les
+                                # deux outils ne racontaient pas la meme chose.
+                                online_cpus = stats['cpu_stats'].get('online_cpus') or os.cpu_count() or 1
+                                RESULT_CPU_USAGE = (float(cpuDelta) / float(systemDelta)
+                                                    * float(online_cpus) * 100.0)
 
                                 cont['cpu_percent']=round(RESULT_CPU_USAGE,2)
             except:
