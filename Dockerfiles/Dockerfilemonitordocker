@@ -1,0 +1,16 @@
+FROM python:3.11.3-alpine
+LABEL maintainer="snuids,lapin,lamenuiserie"
+
+# Only what nyx_monitordocker.py imports (see sources/requirements_monitordocker.txt).
+# The build dependencies live and die in the same layer: a later `apk del` would leave
+# them in the image, which is how the previous image kept 257 MB of gcc for nothing.
+COPY ./sources/requirements_monitordocker.txt /opt/sources/requirements.txt
+RUN apk add --no-cache --virtual .build-deps build-base \
+    && pip install --no-cache-dir -r /opt/sources/requirements.txt \
+    && apk del .build-deps
+
+COPY ./sources /opt/sources
+RUN rm -rf /opt/sources/logs /opt/sources/*.sh && mkdir -p /opt/sources/logs
+
+WORKDIR /opt/sources
+CMD ["python", "nyx_monitordocker.py"]

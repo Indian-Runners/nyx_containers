@@ -73,7 +73,14 @@ docker build . -f Dockerfiles/Dockerfilelambda          -t snuids/nyx_lambda:vX.
 docker build . -f Dockerfiles/Dockerfilereportrunner    -t snuids/nyx-reportrunner:vX.Y.Z
 docker build . -f Dockerfiles/Dockerfilereportscheduler -t snuids/nyx_reportscheduler:vX.Y.Z
 docker build . -f Dockerfiles/Dockerfilejupylab         -t snuids/jupyterlab:vX.Y.Z
+docker build . -f Dockerfiles/Dockerfilemonitordocker   -t snuids/nyxmonitordocker:vX.Y.Z
 ```
+
+`nyx_monitordocker` and `nyx_reportscheduler` install their own requirement files
+(`sources/requirements_monitordocker.txt`, `sources/requirements_reportscheduler.txt`) at the
+pins of `requirements7.txt`: neither imports matplotlib or the report libraries. In every
+Dockerfile the `apk --virtual` build dependencies are installed and removed inside the same
+RUN — an `apk del` in a later layer only hides the files, the toolchain stays in the image.
 
 `Dockerfile7` is the same base image without a default command, for a container of your own.
 

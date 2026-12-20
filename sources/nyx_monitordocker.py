@@ -43,7 +43,7 @@ from logging.handlers import TimedRotatingFileHandler
 from logstash_async.handler import AsynchronousLogstashHandler
 from opensearchpy import OpenSearch as ES, RequestsHttpConnection as RC
 
-VERSION="1.1.1"
+VERSION="1.1.2"
 MODULE="MonitorDocker-"+os.environ["NODE_NAME"]
 QUEUE=["/topic/DOCKER_COMMAND"]
 
