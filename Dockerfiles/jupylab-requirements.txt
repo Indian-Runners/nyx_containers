@@ -1,0 +1,11 @@
+# Libraries installed in the JupyterLab workspace image.
+# Keep the pins aligned with sources/requirements7.txt: notebooks are authored here and
+# executed by the report runner / lambda images built from that file.
+jupyterlab==4.5.6
+elastic_helper==1.2.4
+elasticsearch==6.3.1
+matplotlib==3.10.1
+numpy==2.2.3
+opensearch-py==2.8.0
+pandas==2.2.3
+requests==2.34.2

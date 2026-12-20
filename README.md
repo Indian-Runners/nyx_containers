@@ -72,10 +72,23 @@ The images that run in production are built from `Dockerfiles/`, one file per co
 docker build . -f Dockerfiles/Dockerfilelambda          -t snuids/nyx_lambda:vX.Y.Z
 docker build . -f Dockerfiles/Dockerfilereportrunner    -t snuids/nyx-reportrunner:vX.Y.Z
 docker build . -f Dockerfiles/Dockerfilereportscheduler -t snuids/nyx_reportscheduler:vX.Y.Z
-docker build . -f Dockerfiles/Dockerfilejupylab         -t snuids/nyx_jupylab:vX.Y.Z
+docker build . -f Dockerfiles/Dockerfilejupylab         -t snuids/jupyterlab:vX.Y.Z
 ```
 
 `Dockerfile7` is the same base image without a default command, for a container of your own.
+
+## JupyterLab workspace (`Dockerfiles/Dockerfilejupylab`)
+
+The interactive side of the notebooks: `/data/nyx/notebooks` is mounted on `/workspace`.
+`Dockerfiles/jupylab-requirements.txt` installs JupyterLab and the libraries the notebooks
+import, **pinned like `sources/requirements7.txt`** — a notebook is written in the lab and
+then executed by the report runner or a lambda worker, so both images must ship the same
+`pandas`, `matplotlib` and Elasticsearch/OpenSearch client versions.
+
+`JUPYTER_TOKEN` has no default in the image (the container refuses to start without it);
+`jupylab.env` supplies `JUPYTER_TOKEN` and, when served under a sub-path, `JUPYTER_BASE_URL`.
+A push whose commit message carries `jupylab:vX.Y.Z` — or a manual `workflow_dispatch`
+with the `version` input — builds and publishes `snuids/jupyterlab:vX.Y.Z` for amd64 and arm64.
 
 # PDF CONVERSION
 
