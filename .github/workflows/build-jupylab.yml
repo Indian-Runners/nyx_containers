@@ -7,28 +7,42 @@ on:
       - master
     paths:
       - 'Dockerfiles/Dockerfilejupylab'
+      - 'Dockerfiles/jupylab-requirements.txt'
       - '.github/workflows/build-jupylab.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish as X.Y.Z (image snuids/jupyterlab:vX.Y.Z)'
+        required: true
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
-    if: contains(github.event.head_commit.message, 'jupylab:v')
-    
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'jupylab:v')
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract version from commit message
+      - name: Resolve the version to publish
         id: extract_version
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          COMMIT_MSG="${{ github.event.head_commit.message }}"
-          VERSION=$(echo "$COMMIT_MSG" | grep -oP 'jupylab:v\K[0-9]+\.[0-9]+\.[0-9]+' || echo "")
+          # A merge commit repeats the pull request title in its body, so the version can
+          # appear twice; keep the first match or the output file receives a bare line.
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+          else
+            VERSION=$(printf '%s\n' "$COMMIT_MSG" | grep -oP 'jupylab:v\K[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+          fi
           if [ -z "$VERSION" ]; then
             echo "ERROR: No version found in commit message. Expected format: jupylab:v1.0.0"
             exit 1
           fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Extracted version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing snuids/jupyterlab:v$VERSION"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -46,7 +60,7 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
-          file: ./sources/Dockerfiles/Dockerfilejupylab
+          file: ./Dockerfiles/Dockerfilejupylab
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

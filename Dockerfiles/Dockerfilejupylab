@@ -1,14 +1,22 @@
+# JupyterLab workspace for the NYX notebooks: /data/nyx/notebooks is mounted on /workspace.
+# The image only provides the kernel and the libraries. The token and the base URL are
+# runtime settings (jupylab.env): JUPYTER_TOKEN has no default on purpose, the container
+# refuses to start without it, and no credential is baked into a layer.
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
 	PYTHONUNBUFFERED=1 \
-	JUPYTER_TOKEN=LeMotDePasse \
 	JUPYTER_BASE_URL=/
 
 WORKDIR /workspace
 
+# The pins mirror sources/requirements7.txt: a notebook is written in the lab and then
+# executed by the report runner or a lambda worker, so both environments ship the same
+# library versions (pandas, matplotlib, the Elasticsearch/OpenSearch clients).
+COPY Dockerfiles/jupylab-requirements.txt /tmp/jupylab-requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
-	&& pip install --no-cache-dir jupyterlab
+	&& pip install --no-cache-dir -r /tmp/jupylab-requirements.txt \
+	&& rm /tmp/jupylab-requirements.txt
 
 EXPOSE 8888
 
