@@ -1,0 +1,74 @@
+name: Build and Push ReportScheduler Multi-Platform Container
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'Dockerfiles/Dockerfilereportscheduler'
+      - 'sources/requirements_reportscheduler.txt'
+      - 'sources/**'
+      - '.github/workflows/build-reportscheduler.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish as X.Y.Z (image nyx_reportscheduler:vX.Y.Z)'
+        required: true
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'reportscheduler:v')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Resolve the version to publish
+        id: extract_version
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          # A merge commit repeats the pull request title in its body, so the version can
+          # appear twice; keep the first match or the output file receives a bare line.
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+          else
+            VERSION=$(printf '%s\n' "$COMMIT_MSG" | grep -oP 'reportscheduler:v\K[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "ERROR: No version found in commit message. Expected format: reportscheduler:v1.0.0"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing nyx_reportscheduler:v$VERSION"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push multi-platform image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfiles/Dockerfilereportscheduler
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/nyx_reportscheduler:v${{ steps.extract_version.outputs.version }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/nyx_reportscheduler:latest
+          cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/nyx_reportscheduler:buildcache
+          cache-to: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/nyx_reportscheduler:buildcache,mode=max
+
+      - name: Image digest
+        run: echo "Image pushed successfully with version v${{ steps.extract_version.outputs.version }}"

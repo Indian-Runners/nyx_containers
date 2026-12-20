@@ -1,0 +1,74 @@
+name: Build and Push MonitorDocker Multi-Platform Container
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'Dockerfiles/Dockerfilemonitordocker'
+      - 'sources/requirements_monitordocker.txt'
+      - 'sources/**'
+      - '.github/workflows/build-monitordocker.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish as X.Y.Z (image nyxmonitordocker:vX.Y.Z)'
+        required: true
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'monitordocker:v')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Resolve the version to publish
+        id: extract_version
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          # A merge commit repeats the pull request title in its body, so the version can
+          # appear twice; keep the first match or the output file receives a bare line.
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+          else
+            VERSION=$(printf '%s\n' "$COMMIT_MSG" | grep -oP 'monitordocker:v\K[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "ERROR: No version found in commit message. Expected format: monitordocker:v1.0.0"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing nyxmonitordocker:v$VERSION"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push multi-platform image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfiles/Dockerfilemonitordocker
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/nyxmonitordocker:v${{ steps.extract_version.outputs.version }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/nyxmonitordocker:latest
+          cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/nyxmonitordocker:buildcache
+          cache-to: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/nyxmonitordocker:buildcache,mode=max
+
+      - name: Image digest
+        run: echo "Image pushed successfully with version v${{ steps.extract_version.outputs.version }}"
