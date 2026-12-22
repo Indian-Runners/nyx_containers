@@ -28,6 +28,7 @@ VERSION HISTORY
 * 11 May 2020 1.0.5 **AMA** First version
 * 09 Mar 2025 1.0.6 **AMA** Fix code
 * 13 Dec 2026 1.1.1 **AMA** cpu_percent follows `docker stats`: the ratio is scaled by online_cpus
+* 22 Dec 2026 1.1.3 **AMA** Stats collected in a thread pool: the life sign is no longer blocked by the poll
 """
 
 import json
@@ -35,6 +36,7 @@ import time
 import docker
 import os,logging
 import platform
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
 from datetime import datetime,timedelta
 from amqstompclient import amqstompclient
@@ -43,9 +45,17 @@ from logging.handlers import TimedRotatingFileHandler
 from logstash_async.handler import AsynchronousLogstashHandler
 from opensearchpy import OpenSearch as ES, RequestsHttpConnection as RC
 
-VERSION="1.1.2"
+VERSION="1.1.3"
 MODULE="MonitorDocker-"+os.environ["NODE_NAME"]
 QUEUE=["/topic/DOCKER_COMMAND"]
+
+# `container.stats(stream=False)` asks the daemon for two samples: about 2 s per container. Read one
+# after the other, the 48 running containers of the host spent ~105 s in `load_data()`, and the
+# main loop — which sends the life sign after the poll — stayed silent for as long: the module card
+# of the console turns red past 80 s without a life sign (`ProcessList.vue`), so `monitor_docker`
+# was red for ~25 s of every cycle, and `docker_status` itself aged just as much. The stats are
+# therefore collected in a small thread pool. `STATS_WORKERS` tunes the concurrency.
+STATS_WORKERS=int(os.environ.get("STATS_WORKERS","8"))
 
 
 es=None
@@ -87,7 +97,27 @@ def load_data():
         logger.error("Unable to connect to docker daemon. Is it running?")
         return
 
-    for container in client.containers.list(all=True):        
+    containers = client.containers.list(all=True)
+    running = [c for c in containers if c.status == "running"]
+
+    # Stats first, in parallel (see STATS_WORKERS): the per-container parse below then only
+    # formats what the pool already fetched.
+    stats_by_name = {}
+    if running:
+        workers = max(1, min(STATS_WORKERS, len(running)))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="stats") as pool:
+            futures = {pool.submit(c.stats, stream=False): c for c in running}
+            for future in as_completed(futures):
+                container = futures[future]
+                try:
+                    stats_by_name[container.name] = future.result()
+                except Exception:
+                    # One container the daemon refuses to describe must not cost the whole pass:
+                    # this call used to sit outside the try, so an error aborted `load_data()` and
+                    # nothing was published until the container answered again.
+                    logger.error("Unable to get stats for container %s" % container.name, exc_info=True)
+
+    for container in containers:
         cont={
             "name":container.name,
             "shortname":container.name.split(".")[0],
@@ -98,38 +128,39 @@ def load_data():
             "node":os.environ["NODE_NAME"]
         }
         if cont["status"]=="running":
-            stats=container.stats(stream=False)
-            try:
-                cont["memory_used"]=stats["memory_stats"]["usage"]/1000000
-                cont["memory_used_mb"]=int(stats["memory_stats"]["usage"]/1000000)
-                cont["@timestamp"]=datetime.now().isoformat()
+            stats=stats_by_name.get(container.name)
+            if stats is not None:
+                try:
+                    cont["memory_used"]=stats["memory_stats"]["usage"]/1000000
+                    cont["memory_used_mb"]=int(stats["memory_stats"]["usage"]/1000000)
+                    cont["@timestamp"]=datetime.now().isoformat()
 
-                if(('cpu_stats' in stats) and ('cpu_usage' in stats['cpu_stats'])
-                    and ('total_usage' in stats['cpu_stats']['cpu_usage'])):
-                        cpuvalue=stats['cpu_stats']['cpu_usage']['total_usage']
-                        precpuvalue=stats['precpu_stats']['cpu_usage']['total_usage']
+                    if(('cpu_stats' in stats) and ('cpu_usage' in stats['cpu_stats'])
+                        and ('total_usage' in stats['cpu_stats']['cpu_usage'])):
+                            cpuvalue=stats['cpu_stats']['cpu_usage']['total_usage']
+                            precpuvalue=stats['precpu_stats']['cpu_usage']['total_usage']
 
-                        cpuDelta = cpuvalue -  precpuvalue;
+                            cpuDelta = cpuvalue -  precpuvalue;
 
-                        if('system_cpu_usage' in stats['cpu_stats']) and ('system_cpu_usage' in stats['precpu_stats']):
-                            systemvalue=stats['cpu_stats']['system_cpu_usage']
-                            presystemvalue=stats['precpu_stats']['system_cpu_usage']
-                            systemDelta = systemvalue - presystemvalue;
+                            if('system_cpu_usage' in stats['cpu_stats']) and ('system_cpu_usage' in stats['precpu_stats']):
+                                systemvalue=stats['cpu_stats']['system_cpu_usage']
+                                presystemvalue=stats['precpu_stats']['system_cpu_usage']
+                                systemDelta = systemvalue - presystemvalue;
 
-                            if (systemDelta >0):
+                                if (systemDelta >0):
 
-                                # Meme convention que `docker stats` : le ratio est multiplie par
-                                # le nombre de coeurs disponibles, donc 100 % = un coeur sature et
-                                # un conteneur qui prend toute la machine affiche nproc x 100 %.
-                                # Sans ce facteur, la meme charge se lisait 8 fois plus bas et les
-                                # deux outils ne racontaient pas la meme chose.
-                                online_cpus = stats['cpu_stats'].get('online_cpus') or os.cpu_count() or 1
-                                RESULT_CPU_USAGE = (float(cpuDelta) / float(systemDelta)
-                                                    * float(online_cpus) * 100.0)
+                                    # Meme convention que `docker stats` : le ratio est multiplie par
+                                    # le nombre de coeurs disponibles, donc 100 % = un coeur sature et
+                                    # un conteneur qui prend toute la machine affiche nproc x 100 %.
+                                    # Sans ce facteur, la meme charge se lisait 8 fois plus bas et les
+                                    # deux outils ne racontaient pas la meme chose.
+                                    online_cpus = stats['cpu_stats'].get('online_cpus') or os.cpu_count() or 1
+                                    RESULT_CPU_USAGE = (float(cpuDelta) / float(systemDelta)
+                                                        * float(online_cpus) * 100.0)
 
-                                cont['cpu_percent']=round(RESULT_CPU_USAGE,2)
-            except:
-                logger.error("Unable to get stats for container %s" % container.name, exc_info=True)
+                                    cont['cpu_percent']=round(RESULT_CPU_USAGE,2)
+                except:
+                    logger.error("Unable to get stats for container %s" % container.name, exc_info=True)
 
         #print(cont)
         iD=container.name.replace(" ","").lower()

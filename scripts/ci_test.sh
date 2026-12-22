@@ -26,9 +26,12 @@
 # containers — the 268 statements that only ever ran inside a live container (85,4 % measured:
 # formatconverter 60 -> 93, scheduler 72 -> 91, monitordocker 61 -> 89, runner 74 -> 86,
 # lambda 72 -> 80).
+#
+# 85 % once the docker monitor's stats were collected in a thread pool: one test for the
+# concurrency, one for the per-container stats failure (85,8 % measured, monitordocker 91 %).
 set -eu
 
-FLOOR=84
+FLOOR=85
 
 python -m pip install --quiet -r tests/requirements-test.txt
 python -m coverage erase
