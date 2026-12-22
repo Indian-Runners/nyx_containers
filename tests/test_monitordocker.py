@@ -8,6 +8,7 @@ icons are what the operations dashboard is read on.
 import json
 import os
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -168,6 +169,53 @@ class LoadDataTests(unittest.TestCase):
         document = self.es.bulk_documents()[0]
         self.assertEqual(document["name"], "weird")
         self.assertNotIn("cpu_percent", document)
+
+    def test_stats_are_collected_in_parallel(self):
+        """`container.stats(stream=False)` waits ~2 s each: read one after the other, 48 running
+        containers kept `load_data()` (and the life sign behind it) silent for ~105 s — past the
+        80 s the console card tolerates, so `monitor_docker` was red every cycle.
+
+        Three containers whose stats wait for a sibling to enter: sequential would time every one
+        of them out (1 s each), the pool returns immediately.
+        """
+        entered = threading.Event()
+        lock = threading.Lock()
+        active = [0]
+        peak = [0]
+
+        class WaitingStats(FakeContainer):
+            def stats(self, stream=False):
+                with lock:
+                    active[0] += 1
+                    peak[0] = max(peak[0], active[0])
+                    if active[0] >= 2:
+                        entered.set()
+                entered.wait(1.0)
+                with lock:
+                    active[0] -= 1
+                return super().stats(stream=stream)
+
+        started = monitor.time.time()
+        self.publish([WaitingStats("c%d" % i) for i in range(3)])
+        elapsed = monitor.time.time() - started
+
+        self.assertGreaterEqual(peak[0], 2)
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(len(self.es.bulk_documents()), 3)
+
+    def test_one_refused_stats_does_not_abort_the_pass(self):
+        """The stats call used to sit outside the try: one container the daemon refused aborted
+        `load_data()` and no document was published at all until it answered again."""
+        broken = FakeContainer("broken")
+        broken.stats = lambda stream=False: (_ for _ in ()).throw(RuntimeError("daemon said no"))
+
+        self.publish([broken, FakeContainer("healthy")])
+
+        documents = {d["name"]: d for d in self.es.bulk_documents()}
+        self.assertEqual(sorted(documents), ["broken", "healthy"])
+        self.assertNotIn("cpu_percent", documents["broken"])
+        self.assertEqual(documents["broken"]["result_icon"], "regular/check-circle>#0F9D58")
+        self.assertEqual(documents["healthy"]["cpu_percent"], 48.0)
 
 
 if __name__ == "__main__":
