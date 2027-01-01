@@ -10,6 +10,7 @@ il s'abonne aux bonnes files, il envoie un signe de vie qui porte les variables 
 files, lambdas), et les secrets ne partent pas dans les journaux.
 """
 
+import json
 import logging
 import os
 import runpy
@@ -138,7 +139,7 @@ class EntrypointTest(unittest.TestCase):
         os.environ.clear()
         os.environ.update(self.saved_env)
 
-    def run_main(self, script, *, env=None, es=None, docker=None, redis=None):
+    def run_main(self, script, *, env=None, es=None, docker=None, redis=None, open_url=None):
         """Execute `sources/<script>` en tant que `__main__` et rend les doubles installes."""
         if env:
             os.environ.update(env)
@@ -176,6 +177,8 @@ class EntrypointTest(unittest.TestCase):
             stack.enter_context(mock.patch("elasticsearch.Elasticsearch", side_effect=es_factory))
             stack.enter_context(mock.patch("docker.from_env", return_value=fakes["docker"]))
             stack.enter_context(mock.patch("redis.Redis", return_value=fakes["redis"]))
+            if open_url is not None:
+                stack.enter_context(mock.patch("urllib.request.urlopen", open_url))
             stack.enter_context(mock.patch(
                 "logstash_async.handler.AsynchronousLogstashHandler",
                 side_effect=_no_logstash))
@@ -263,6 +266,43 @@ class MonitorDockerTests(EntrypointTest):
         self.assertEqual(fakes["amq"].life_signs[0]["icon"], "brands/docker")
         self.assertIn("queue", fakes["amq"].life_signs[0])
         self.assertTrue(fakes["es"].bulk_calls, "les conteneurs doivent partir au cluster")
+
+
+class FakeHTTPResponse:
+    """Reponse de `urllib.request.urlopen` : le corps JSON de l'API Kubernetes."""
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self):
+        return self.payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class MonitorK8sTests(EntrypointTest):
+    def test_the_container_reads_the_pod_list_and_signs_in(self):
+        pods = {"items": [{
+            "metadata": {"name": "grafana-abc", "namespace": "nyx",
+                         "creationTimestamp": "2027-01-01T14:27:29Z"},
+            "spec": {"nodeName": "demo1",
+                     "containers": [{"name": "app", "image": "grafana/grafana:9"}]},
+            "status": {"phase": "Running", "startTime": "2027-01-01T14:27:30Z",
+                       "containerStatuses": [{"name": "app", "ready": True, "restartCount": 0}]},
+        }], "metadata": {}}
+        urlopen = mock.MagicMock(return_value=FakeHTTPResponse(json.dumps(pods).encode()))
+
+        fakes = self.run_main("nyx_monitork8s.py", open_url=urlopen)
+
+        self.assertIsNotNone(fakes["amq"], "aucun client AMQP construit")
+        self.assertEqual(len(fakes["amq"].life_signs), 1)
+        self.assertEqual(fakes["amq"].life_signs[0]["icon"], "cubes")
+        self.assertTrue(fakes["es"].bulk_calls, "les pods doivent partir au cluster")
+        self.assertEqual(fakes["es"].bulk_documents()[0]["node"], "demo1")
 
 
 class LambdaTests(EntrypointTest):

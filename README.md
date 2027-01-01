@@ -46,6 +46,7 @@ Coverage is measured by `scripts/ci_test.sh` and gated at 84 % (measured on 2026
 | `nyx_reportscheduler.py` | 91 % | `now-30d` formulas, the UI weekdays to cron, `checkTasks`: due, not due, late, broken, and its `__main__` |
 | `nyx_buildreport.py` | 89 % | the python/xlsx builder: parameters, `#@ONLOAD` cells, the report log |
 | `nyx_monitordocker.py` | 89 % | restart/stop/start of one named container, the `docker_status` documents, the daemon reading at startup |
+| `nyx_monitork8s.py` | 91 % | the `k8s_status` documents (node, namespace, ready, restarts), paginated pod list, stale-document cleanup |
 | `nyx_reportrunner.py` | 88 % | the job itself: the four report types, the converter call, the downloads, the always-sent step 3 |
 | `nyx_buildreport_doc.py` | 81 % | the docx builder: placeholders, table cells, the document it writes |
 | `nyx_lambda.py` | 80 % | `loadConfig` (topics, cron, interval, restapi), dispatch, run logs, stats, requirements, the startup |
@@ -74,10 +75,12 @@ docker build . -f Dockerfiles/Dockerfilereportrunner    -t snuids/nyx-reportrunn
 docker build . -f Dockerfiles/Dockerfilereportscheduler -t snuids/nyx_reportscheduler:vX.Y.Z
 docker build . -f Dockerfiles/Dockerfilejupylab         -t snuids/jupyterlab:vX.Y.Z
 docker build . -f Dockerfiles/Dockerfilemonitordocker   -t snuids/nyxmonitordocker:vX.Y.Z
+docker build . -f Dockerfiles/Dockerfilemonitork8s      -t snuids/nyxmonitork8s:vX.Y.Z
 ```
 
-`nyx_monitordocker` and `nyx_reportscheduler` install their own requirement files
-(`sources/requirements_monitordocker.txt`, `sources/requirements_reportscheduler.txt`) at the
+`nyx_monitordocker`, `nyx_monitork8s` and `nyx_reportscheduler` install their own requirement files
+(`sources/requirements_monitordocker.txt`, `sources/requirements_monitork8s.txt`,
+`sources/requirements_reportscheduler.txt`) at the
 pins of `requirements7.txt`: neither imports matplotlib or the report libraries. In every
 Dockerfile the `apk --virtual` build dependencies are installed and removed inside the same
 RUN — an `apk del` in a later layer only hides the files, the toolchain stays in the image.
